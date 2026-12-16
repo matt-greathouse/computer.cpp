@@ -80,7 +80,6 @@ json TrayStateToJson(const TrayAppServerState& state) {
         {"configName", state.configName},
         {"displayName", state.displayName},
         {"startedAt", state.startedAt},
-        {"internalControlToken", state.internalControlToken},
     };
 }
 
@@ -100,8 +99,6 @@ std::optional<TrayAppServerState> TrayStateFromJson(const json& value) {
     state.configName = value.value("configName", "");
     state.displayName = value.value("displayName", "");
     state.startedAt = value.value("startedAt", "");
-    state.internalControlToken =
-        value.value("internalControlToken", "");
     if (state.pid <= 0 || state.host.empty() || state.port <= 0 ||
         state.url.empty() || (!state.configured && state.appPath.empty())) {
         return std::nullopt;

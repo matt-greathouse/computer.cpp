@@ -782,9 +782,7 @@ std::optional<json> RunAppCommand(
     const std::optional<bool>& recordingEnabledOverride,
     const std::optional<std::string>& recordingIdOverride,
     json* recordingOut,
-    std::string& error,
-    std::optional<int64_t> leaseWaitOverride = std::nullopt,
-    int64_t executionTimeoutMs = 0
+    std::string& error
 ) {
     constexpr int64_t kAppCommandLeaseTtlMs = 60 * 1000;
     constexpr int64_t kAppCommandQueueWaitMs = 60 * 60 * 1000;
@@ -838,11 +836,9 @@ std::optional<json> RunAppCommand(
             (operationDir.has_value() ? ":" + operationDir->filename().string() : "");
         lua.leasePurpose = "run " + commandName;
         lua.leaseTtlMs = kAppCommandLeaseTtlMs;
-        lua.leaseWaitMs =
-            leaseWaitOverride.value_or(kAppCommandQueueWaitMs);
+        lua.leaseWaitMs = kAppCommandQueueWaitMs;
         lua.leaseMaxRuntimeMs = kAppCommandMaxRuntimeMs;
     }
-    lua.executionTimeoutMs = executionTimeoutMs;
     lua.vars["__ac_app_command"] = commandName;
     lua.vars["__ac_app_input_json"] = input.dump();
     lua.vars["__ac_artifact_namespace"] = NewOperationId();
@@ -1681,7 +1677,6 @@ struct AppServeOptions {
     std::string host = "0.0.0.0";
     int port = 8787;
     std::string authToken;
-    std::string internalControlToken;
     std::set<std::string> allowedOrigins;
     std::string routeBasePath;
     std::string stableAppName;
@@ -2571,9 +2566,7 @@ bool HandleMcpJsonRpcRequest(
     const AppServeOptions& serveOptions,
     const json& schema,
     const json& message,
-    const ConfiguredServerContext* configured = nullptr,
-    std::optional<int64_t> leaseWaitOverride = std::nullopt,
-    int64_t executionTimeoutMs = 0
+    const ConfiguredServerContext* configured = nullptr
 ) {
     const json id = JsonRpcIdOrNull(message);
     const std::string method = message.value("method", "");
@@ -2642,10 +2635,7 @@ bool HandleMcpJsonRpcRequest(
                 executablePath,
                 routedOptions,
                 app.schema,
-                routedMessage,
-                nullptr,
-                leaseWaitOverride,
-                executionTimeoutMs);
+                routedMessage);
         }
         json arguments = json::object();
         if (params.contains("arguments")) {
@@ -2777,9 +2767,7 @@ bool HandleMcpJsonRpcRequest(
             std::nullopt,
             std::nullopt,
             &recording,
-            error,
-            leaseWaitOverride,
-            executionTimeoutMs);
+            error);
         if (!payload) {
             AppendServerRuntimeLog(serveOptions, "mcp_tool_failed", {
                 {"tool", toolName},
@@ -2816,7 +2804,6 @@ template <typename Handler>
 bool HandleMcpTransportRequest(
     AppSocket fd,
     const HttpRequest& request,
-    const std::string& internalControlToken,
     Handler&& handler
 ) {
     if (request.method == "GET") {
@@ -2871,41 +2858,7 @@ bool HandleMcpTransportRequest(
     if (!ValidJsonRpcId(message["id"])) {
         return SendJsonRpcError(fd, 400, nullptr, -32600, "JSON-RPC request id must be a string or integer");
     }
-    std::optional<int64_t> leaseWaitOverride;
-    int64_t executionTimeoutMs = 0;
-    const auto internalToken = request.headers.find(
-        "x-computercpp-internal-token");
-    const bool allowInternalControlHints =
-        !internalControlToken.empty() &&
-        internalToken != request.headers.end() &&
-        internalToken->second == internalControlToken;
-    if (allowInternalControlHints) {
-        const auto queue = request.headers.find(
-            "x-computercpp-control-queue");
-        if (queue != request.headers.end() &&
-            queue->second == "reject") {
-            leaseWaitOverride = 0;
-        }
-        const auto deadline = request.headers.find(
-            "x-computercpp-deadline-ms");
-        if (deadline != request.headers.end()) {
-            int64_t parsed = 0;
-            if (!ParseInteger(deadline->second, parsed) ||
-                parsed <= 0 || parsed > 24LL * 60 * 60 * 1000) {
-                return SendJsonRpcError(
-                    fd,
-                    400,
-                    id,
-                    -32602,
-                    "invalid internal execution deadline");
-            }
-            executionTimeoutMs = parsed;
-        }
-    }
-    return handler(
-        message,
-        leaseWaitOverride,
-        executionTimeoutMs);
+    return handler(message);
 }
 
 bool HandleMcpRequest(
@@ -2919,20 +2872,14 @@ bool HandleMcpRequest(
     return HandleMcpTransportRequest(
         fd,
         request,
-        serveOptions.internalControlToken,
-        [&](const json& message,
-            std::optional<int64_t> leaseWaitOverride,
-            int64_t executionTimeoutMs) {
+        [&](const json& message) {
             return HandleMcpJsonRpcRequest(
                 fd,
                 options,
                 executablePath,
                 serveOptions,
                 schema,
-                message,
-                nullptr,
-                leaseWaitOverride,
-                executionTimeoutMs);
+                message);
         });
 }
 
@@ -2947,10 +2894,7 @@ bool HandleConfiguredMcpRequest(
     return HandleMcpTransportRequest(
         fd,
         request,
-        serveOptions.internalControlToken,
-        [&](const json& message,
-            std::optional<int64_t> leaseWaitOverride,
-            int64_t executionTimeoutMs) {
+        [&](const json& message) {
             return HandleMcpJsonRpcRequest(
                 fd,
                 options,
@@ -2958,9 +2902,7 @@ bool HandleConfiguredMcpRequest(
                 serveOptions,
                 json::object(),
                 message,
-                &configured,
-                leaseWaitOverride,
-                executionTimeoutMs);
+                &configured);
         });
 }
 
@@ -3436,10 +3378,6 @@ std::optional<AppServeOptions> ParseServeOptions(const std::vector<std::string>&
         serve.host = config.server.host;
         serve.port = config.server.port;
         serve.authToken = config.server.authToken;
-        if (const char* internalToken = std::getenv(
-                "COMPUTER_CPP_GOBII_INTERNAL_CONTROL_TOKEN")) {
-            serve.internalControlToken = internalToken;
-        }
         for (const auto& origin : config.server.allowedOrigins) {
             auto normalized = NormalizeOrigin(origin);
             if (!normalized) {
@@ -3644,8 +3582,6 @@ int RunHttpServer(
         state.configName = serveOptions.trayConfigName;
         state.displayName = serveOptions.trayDisplayName;
         state.startedAt = NowIsoUtc();
-        state.internalControlToken =
-            serveOptions.internalControlToken;
         std::string stateError;
         if (!SaveTrayAppServerState(state, *serveOptions.trayStateFile, &stateError)) {
             std::cerr << "warning: " << stateError << "\n";

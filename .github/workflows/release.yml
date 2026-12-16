@@ -201,9 +201,9 @@ jobs:
             echo "Bundled Lua executable is missing from ComputerCpp.app: $BUNDLED_LUA" >&2
             exit 1
           fi
-          GOBII_DESKTOP="$DIST_DIR/ComputerCpp.app/Contents/Resources/apps/gobii-desktop.lua"
-          if [[ ! -f "$GOBII_DESKTOP" ]]; then
-            echo "Bundled Gobii Desktop app is missing: $GOBII_DESKTOP" >&2
+          DESKTOP_APP="$DIST_DIR/ComputerCpp.app/Contents/Resources/apps/desktop.lua"
+          if [[ ! -f "$DESKTOP_APP" ]]; then
+            echo "Bundled Desktop app is missing: $DESKTOP_APP" >&2
             exit 1
           fi
 
@@ -304,6 +304,7 @@ jobs:
 
           codesign --verify --deep --strict --verbose=4 "$DIST_DIR/ComputerCpp.app"
           codesign --verify --strict --verbose=4 "$DIST_DIR/computer.cpp"
+          "$DIST_DIR/ComputerCpp.app/Contents/MacOS/computer.cpp" app run "$DESKTOP_APP" --help
 
           (cd "$DIST_ROOT" && ditto -c -k --sequesterRsrc --keepParent "$PACKAGE_ROOT" "$NOTARY_ZIP")
           xcrun notarytool submit "$NOTARY_ZIP" \
@@ -472,19 +473,13 @@ jobs:
           $cli = Get-ChildItem $extract -Recurse -Filter computer.cpp.exe | Select-Object -First 1
           if (-not $cli) { throw "computer.cpp.exe not found in portable zip" }
           & $cli.FullName run --dry-run tests/lua/dry-run.lua
-          $diagnosis = (& $cli.FullName --json gobii diagnose | ConvertFrom-Json)
-          if (-not $diagnosis.gobiiDesktopAppFound) {
-            throw "Gobii Desktop resource was not found in the portable package"
+          $desktop = Join-Path $cli.Directory.Parent.FullName "share/computer.cpp/apps/desktop.lua"
+          if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) {
+            throw "Bundled Desktop app was not found in the portable package"
           }
-          if (-not $diagnosis.connectionAvailable) {
-            throw "Packaged Gobii connection is unexpectedly unavailable"
-          }
-          if ($diagnosis.developmentInlineImages) {
-            throw "Production package unexpectedly enabled inline Gobii images"
-          }
-          if ($diagnosis.localDevelopment) {
-            throw "Production package unexpectedly enabled local Gobii development mode"
-          }
+          & $cli.FullName app run $desktop --help
+          if ($LASTEXITCODE -ne 0) { throw "Could not load the bundled Desktop app" }
+
           & $cli.FullName open
           & $cli.FullName ping
           & $cli.FullName close

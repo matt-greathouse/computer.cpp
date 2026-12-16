@@ -391,6 +391,11 @@ display_name = "Reminders"
 path = "/absolute/path/to/reminders.lua"
 ```
 
+The tray registers the bundled **Desktop** app on first launch. Start the
+configured server from the tray to use its screenshot, input, application
+activation, and desktop status commands. Its MCP endpoint is
+`/apps/desktop/mcp`, and its tools appear with the `desktop__` prefix on `/mcp`.
+
 Run the same configured server without the tray with:
 
 ```bash
@@ -608,9 +613,10 @@ developer environment before invoking CMake. It expects the Visual Studio
 Desktop development with C++ workload and either `VCPKG_ROOT` or a vcpkg
 checkout at `build/tools/vcpkg`.
 
-After building, the script signs runtime executables and DLLs when a usable
-`CN=Gobii AI computer.cpp` code-signing certificate is available in the current
-user's certificate store. This keeps local rebuilds runnable on Windows systems
+After building, the script looks for `CN=ComputerCpp Local Code Signing` in the
+current user's certificate store and uses it to sign the runtime executables
+and DLLs. Use `-CodeSigningSubject` to select a different certificate. This
+keeps local rebuilds runnable on Windows systems
 where Smart App Control is enforcing. If that policy is enabled but the signing
 identity is missing or expired, the build stops with an actionable error rather
 than launching a tray app whose CLI helper Windows will block.

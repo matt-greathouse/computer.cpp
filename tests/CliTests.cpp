@@ -2288,6 +2288,7 @@ void TestConfiguredMultiAppServer() {
     invalid.displayName = "Invalid";
     invalid.path = (RepoRoot() / "tests/lua/app-reserved-command.lua").string();
     config.server.apps[invalid.name] = invalid;
+    assert(ComputerCpp::EnsureBundledDesktopApp(config, &error));
     assert(ComputerCpp::SaveAppConfig(config, &error));
 
     const std::filesystem::path executable =
@@ -2320,13 +2321,10 @@ void TestConfiguredMultiAppServer() {
 
     ScopedEnvVar logFileEnv("COMPUTER_CPP_LOG_FILE");
     ScopedEnvVar logFlagEnv("COMPUTER_CPP_LOG");
-    ScopedEnvVar internalControlTokenEnv(
-        "COMPUTER_CPP_GOBII_INTERNAL_CONTROL_TOKEN");
     const std::filesystem::path serverLog =
         ComputerCpp::Tests::MakeTempHome() / "configured-server.log";
     logFileEnv.Set(serverLog.string());
     logFlagEnv.Set("1");
-    internalControlTokenEnv.Set("relay-only-test-token");
 
     const pid_t serverPid = SpawnSupervisedTestProcess({
         executable.string(),
@@ -2352,37 +2350,9 @@ void TestConfiguredMultiAppServer() {
     const nlohmann::json healthJson = nlohmann::json::parse(health.body);
     assert(healthJson["status"] == "degraded");
     assert(healthJson["apps"]["primary"]["status"] == "ready");
+    assert(healthJson["apps"]["desktop"]["status"] == "ready");
     assert(healthJson["apps"]["secondary.app_name"]["status"] == "ready");
     assert(healthJson["apps"]["invalid"]["status"] == "invalid");
-
-    const std::string ping =
-        R"({"jsonrpc":"2.0","id":77,"method":"ping","params":{}})";
-    const auto ordinaryControlHints = SendTestHttpRequest(
-        config.server.port,
-        config.server.authToken,
-        "POST",
-        "/mcp",
-        ping,
-        {
-            {"Accept", "application/json, text/event-stream"},
-            {"X-ComputerCpp-Control-Queue", "reject"},
-            {"X-ComputerCpp-Deadline-Ms", "invalid"},
-        });
-    assert(ordinaryControlHints.status == 200);
-    const auto authenticatedControlHints = SendTestHttpRequest(
-        config.server.port,
-        config.server.authToken,
-        "POST",
-        "/mcp",
-        ping,
-        {
-            {"Accept", "application/json, text/event-stream"},
-            {"X-ComputerCpp-Internal-Token",
-                "relay-only-test-token"},
-            {"X-ComputerCpp-Control-Queue", "reject"},
-            {"X-ComputerCpp-Deadline-Ms", "invalid"},
-        });
-    assert(authenticatedControlHints.status == 400);
 
     const auto unauthorized = SendTestHttpRequest(
         config.server.port,
@@ -2466,7 +2436,7 @@ void TestConfiguredMultiAppServer() {
         "GET",
         "/apps");
     assert(apps.status == 200);
-    assert(nlohmann::json::parse(apps.body)["apps"].size() == 3);
+    assert(nlohmann::json::parse(apps.body)["apps"].size() == 4);
 
     const auto primarySchema = SendTestHttpRequest(
         config.server.port,
@@ -2534,6 +2504,21 @@ void TestConfiguredMultiAppServer() {
     const nlohmann::json toolsJson = nlohmann::json::parse(mcpTools.body);
     assert(toolsJson["result"]["tools"][0]["name"] == "echo");
 
+    const auto desktopTools = SendTestHttpRequest(
+        config.server.port,
+        config.server.authToken,
+        "POST",
+        "/apps/desktop/mcp",
+        R"({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}})",
+        {{"Accept", "application/json, text/event-stream"}});
+    assert(desktopTools.status == 200);
+    const auto desktopToolsJson = nlohmann::json::parse(desktopTools.body);
+    bool hasDesktopObserve = false;
+    for (const auto& tool : desktopToolsJson["result"]["tools"]) {
+        hasDesktopObserve |= tool["name"] == "observe";
+    }
+    assert(hasDesktopObserve);
+
     int aggregateMcpId = 10;
     const auto aggregateMcp = [&](const nlohmann::json& message) {
         return SendTestHttpRequest(
@@ -2588,6 +2573,7 @@ void TestConfiguredMultiAppServer() {
         }
     }
     assert(aggregateToolNames.contains("primary__echo"));
+    assert(aggregateToolNames.contains("desktop__observe"));
     assert(echoHasOutputSchema);
     assert(!mcpResultHasOutputSchema);
     assert(aggregateToolNames.contains("secondary.app_uname__echo"));
@@ -3055,33 +3041,8 @@ void TestConfigCliCanonicalFile() {
     assert(error.empty());
     assert(config.browser.proxyServer.empty());
 
-    auto gobii = RunConfigCommand({
-        "config",
-        "set-gobii",
-        "--base-url",
-        "http://127.0.0.1:8001"
-    });
-    assert(gobii.exitCode == 0);
-    config = ComputerCpp::LoadAppConfig(&error);
-    assert(error.empty());
-    assert(config.gobii.baseUrl == "http://127.0.0.1:8001");
-    auto secureGobii = RunConfigCommand({
-        "config",
-        "set-gobii",
-        "--base-url",
-        "https://gobii.example.test"
-    });
-    assert(secureGobii.exitCode == 0);
-    config = ComputerCpp::LoadAppConfig(&error);
-    assert(error.empty());
-    assert(config.gobii.baseUrl == "https://gobii.example.test");
-    auto insecureRemoteGobii = RunConfigCommand({
-        "config",
-        "set-gobii",
-        "--base-url",
-        "http://gobii.example.test:8001"
-    });
-    assert(insecureRemoteGobii.exitCode != 0);
+    const auto retiredCommand = RunConfigCommand({"config", "set-gobii"});
+    assert(retiredCommand.exitCode == 2);
 
     auto keyProvider = RunConfigCommand({
         "config",

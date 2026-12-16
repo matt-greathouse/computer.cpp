@@ -1,8 +1,8 @@
 local ac = require("computer_cpp")
 
 local app = ac.app.define({
-  name = "gobii-desktop",
-  title = "Gobii Desktop",
+  name = "desktop",
+  title = "Desktop",
   version = "1.0.0",
 })
 

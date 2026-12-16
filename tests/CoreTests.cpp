@@ -411,6 +411,111 @@ void TestServerPortConfigMigration() {
     assert(ComputerCpp::SaveAppConfig(original, &error));
 }
 
+void TestBundledDesktopApp() {
+    auto config = ComputerCpp::DefaultAppConfig();
+    std::string error;
+    assert(ComputerCpp::EnsureBundledDesktopApp(config, &error));
+    assert(error.empty());
+    const auto& app = config.server.apps.at("desktop");
+    assert(app.displayName == "Desktop");
+    const fs::path resource = ComputerCpp::InstalledResourcePath("apps/desktop.lua");
+    assert(!resource.empty());
+    assert(app.path == resource.string());
+    assert(!ComputerCpp::EnsureBundledDesktopApp(config, &error));
+    assert(error.empty());
+
+    if (ComputerCpp::FindLuaInterpreter().empty()) {
+        std::cout << "[skip] Desktop app schema: Lua interpreter not available\n";
+        return;
+    }
+    ComputerCpp::LuaRunOptions lua;
+    lua.scriptPath = resource;
+    lua.jsonOutput = true;
+    lua.dryRun = true;
+    lua.vars["__ac_app_mode"] = "schema";
+    const auto result = ComputerCpp::RunLuaScriptCapture(lua);
+    assert(result.exitCode == 0);
+    const auto payload = json::parse(result.stdoutText);
+    assert(payload.at("ok") == true);
+    const auto& schema = payload.at("data");
+    assert(schema.at("name") == "desktop");
+    assert(schema.at("title") == "Desktop");
+    const auto& commands = schema.at("commands");
+    assert(commands.size() == 9);
+    for (const char* name : {
+        "observe", "click", "type_text", "press_key", "scroll",
+        "open_application", "focus_application", "wait_stable", "computer_status"
+    }) {
+        assert(commands.contains(name));
+        assert(!commands.at(name).contains("output"));
+    }
+}
+
+void TestDesktopConfigMigration() {
+    std::string error;
+    const auto original = ComputerCpp::LoadAppConfig(&error);
+    assert(error.empty());
+
+    {
+        std::ofstream config(ComputerCpp::ConfigPath());
+        config << R"(
+[gobii]
+base_url = "http://legacy.example.test"
+device_id = "old-device"
+
+[server]
+port = 8790
+auth_token = "test-token"
+
+[server.apps.gobii-desktop]
+display_name = "Gobii Desktop"
+path = "/old/apps/gobii-desktop.lua"
+
+[server.apps.notes]
+display_name = "Notes"
+path = "/custom/notes.lua"
+)";
+    }
+    auto migrated = ComputerCpp::LoadAppConfig(&error);
+    assert(error.empty());
+    assert(migrated.server.port == 8790);
+    assert(migrated.server.authToken == "test-token");
+    assert(migrated.server.apps.size() == 1);
+    assert(migrated.server.apps.at("notes").path == "/custom/notes.lua");
+    assert(ComputerCpp::EnsureBundledDesktopApp(migrated, &error));
+    assert(ComputerCpp::SaveAppConfig(migrated, &error));
+    const auto reloaded = ComputerCpp::LoadAppConfig(&error);
+    assert(error.empty());
+    assert(reloaded.server.apps.contains("desktop"));
+    assert(reloaded.server.apps.contains("notes"));
+    assert(!ComputerCpp::AppConfigToJson(reloaded).contains("gobii"));
+    {
+        std::ifstream config(ComputerCpp::ConfigPath());
+        const std::string toml((std::istreambuf_iterator<char>(config)), {});
+        assert(toml.find("gobii") == std::string::npos);
+    }
+
+    {
+        std::ofstream config(ComputerCpp::ConfigPath());
+        config << R"(
+[server.apps.gobii-desktop]
+display_name = "Custom Desktop"
+path = "/custom/gobii-desktop.lua"
+
+[server.apps.desktop]
+display_name = "My Desktop"
+path = "/custom/desktop.lua"
+)";
+    }
+    auto custom = ComputerCpp::LoadAppConfig(&error);
+    assert(error.empty());
+    assert(custom.server.apps.at("gobii-desktop").displayName == "Custom Desktop");
+    assert(!ComputerCpp::EnsureBundledDesktopApp(custom, &error));
+    assert(error.empty());
+    assert(custom.server.apps.at("desktop").path == "/custom/desktop.lua");
+    assert(ComputerCpp::SaveAppConfig(original, &error));
+}
+
 void TestBrowserConfigValidation() {
     std::string error;
     const ComputerCpp::AppConfig original = ComputerCpp::LoadAppConfig(&error);
@@ -836,7 +941,6 @@ void TestTrayServerState() {
     configuredState.port = 8790;
     configuredState.url = "http://127.0.0.1:8790";
     configuredState.startedAt = "2026-07-30T00:00:00Z";
-    configuredState.internalControlToken = "relay-only-token";
     assert(ComputerCpp::SaveTrayAppServerState(configuredState, path, &error));
     auto configuredLoaded =
         ComputerCpp::LoadTrayAppServerState(path, &error);
@@ -844,8 +948,6 @@ void TestTrayServerState() {
     assert(configuredLoaded->version == 2);
     assert(configuredLoaded->configured);
     assert(configuredLoaded->appPath.empty());
-    assert(configuredLoaded->internalControlToken ==
-        "relay-only-token");
     assert(ComputerCpp::RemoveTrayAppServerState(path, &error));
 
     assert(ComputerCpp::SaveTrayAppServerState(state, path, &error));
@@ -949,13 +1051,15 @@ void TestUpdaterVersionParsing() {
 }
 
 void TestUpdaterReleaseParsing() {
+    assert(ComputerCpp::Updater::LatestReleaseApiUrl() ==
+        "https://api.github.com/repos/matt-greathouse/computer.cpp/releases/latest");
     assert(ComputerCpp::Updater::CompatibleMacAssetName() == "computer.cpp-macos-arm64.zip");
     assert(ComputerCpp::Updater::CompatibleWindowsAssetName() == "computer.cpp-windows-x64.msi");
     std::string compatibleAssetName = ComputerCpp::Updater::CompatibleAssetName();
 
     nlohmann::json release = {
         {"tag_name", "v0.3.0"},
-        {"html_url", "https://github.com/gobii-ai/computer.cpp/releases/tag/0.3.0"},
+        {"html_url", "https://github.com/matt-greathouse/computer.cpp/releases/tag/0.3.0"},
         {"body", "notes"},
         {"assets", nlohmann::json::array({
             {
@@ -1347,6 +1451,8 @@ int main() {
     RunTest("AppConfigServerRoundTrip", TestAppConfigServerRoundTrip);
     RunTest("ServerAppNameValidation", TestServerAppNameValidation);
     RunTest("ServerPortConfigMigration", TestServerPortConfigMigration);
+    RunTest("BundledDesktopApp", TestBundledDesktopApp);
+    RunTest("DesktopConfigMigration", TestDesktopConfigMigration);
     RunTest("BrowserConfigValidation", TestBrowserConfigValidation);
     RunTest("CommandRecordingLifecycle", TestCommandRecordingLifecycle);
     RunTest("NativeCommandRecordingSmoke", TestNativeCommandRecordingSmoke);
@@ -1362,7 +1468,6 @@ int main() {
     RunTest("ImageUtilities", TestImageUtilities);
     RunTest("HumanInputPlans", TestHumanInputPlans);
     RunTest("InferenceTests", ComputerCpp::Tests::RunInferenceTests);
-    RunTest("GobiiTests", ComputerCpp::Tests::RunGobiiTests);
     RunTest("ControlSessionTests", ComputerCpp::Tests::RunControlSessionTests);
     RunTest("DaemonTests", ComputerCpp::Tests::RunDaemonTests);
     RunTest("DaemonDispatchTests", ComputerCpp::Tests::RunDaemonDispatchTests);

@@ -5,7 +5,7 @@ param(
 
     [string]$BuildDir = "build/windows-gui",
 
-    [string]$CodeSigningSubject = "CN=Gobii AI computer.cpp",
+    [string]$CodeSigningSubject = "CN=ComputerCpp Local Code Signing",
 
     [switch]$NoCodeSign
 )

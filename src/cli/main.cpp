@@ -1,10 +1,5 @@
 #include "computer_cpp/Daemon.h"
 #include "computer_cpp/ControlSession.h"
-#include "computer_cpp/AppConfig.h"
-#include "computer_cpp/AppPaths.h"
-#include "computer_cpp/GobiiApiClient.h"
-#include "computer_cpp/GobiiCredentialStore.h"
-#include "computer_cpp/GobiiTypes.h"
 #include "computer_cpp/LuaRunner.h"
 #include "computer_cpp/Transport.h"
 
@@ -151,84 +146,6 @@ int main(int argc, char** argv) {
 
     if (args[0] == "config") {
         return ComputerCpp::Cli::HandleConfigCommand(options, args);
-    }
-
-    if (args[0] == "gobii") {
-        if (args.size() != 2 || args[1] != "diagnose") {
-            return ErrorExit(
-                "gobii requires `diagnose`", 2);
-        }
-        std::string websocketError;
-        const bool websocket =
-            ComputerCpp::GobiiWebSocketRuntimeSupported(
-                &websocketError);
-        auto credentials =
-            ComputerCpp::CreateGobiiCredentialStore();
-        std::string credentialError;
-        const bool credentialStore =
-            credentials->Available(&credentialError);
-        const auto app = ComputerCpp::InstalledResourcePath(
-            "apps/gobii-desktop.lua");
-        std::string configError;
-        const ComputerCpp::AppConfig config =
-            ComputerCpp::LoadAppConfig(&configError);
-        const bool plaintextLoopbackEndpointConfigured =
-            configError.empty() &&
-            ComputerCpp::IsGobiiLoopbackUrl(
-                config.gobii.baseUrl, "http");
-        json diagnosis = {
-            {"platformSupported",
-#if defined(__APPLE__) || defined(_WIN32)
-                true
-#else
-                false
-#endif
-            },
-            {"connectionAvailable",
-#if defined(__APPLE__) || defined(_WIN32)
-                true
-#else
-                false
-#endif
-            },
-            {"developmentInlineImages",
-#if defined(COMPUTER_CPP_GOBII_DEV_INLINE_IMAGES)
-                true
-#else
-                false
-#endif
-            },
-            {"loopbackEndpointsAllowed", true},
-            {"plaintextLoopbackEndpointConfigured",
-             plaintextLoopbackEndpointConfigured},
-            {"securityWarning",
-             plaintextLoopbackEndpointConfigured
-                 ? json(
-                       "Gobii is configured to use plaintext HTTP on a "
-                       "loopback interface. Pairing and relay traffic are "
-                       "not protected by TLS.")
-                 : json(nullptr)},
-            {"configError", configError},
-            {"artifactUploadsAvailable", true},
-            {"websocketSupported", websocket},
-            {"websocketError", websocketError},
-            {"credentialStoreAvailable", credentialStore},
-            {"credentialStoreError", credentialError},
-            {"gobiiDesktopAppFound", !app.empty()},
-            {"gobiiDesktopAppPath",
-                app.empty() ? json(nullptr) : json(app.string())},
-        };
-        diagnosis["ready"] =
-            diagnosis["platformSupported"].get<bool>() &&
-            diagnosis["connectionAvailable"].get<bool>() &&
-            websocket &&
-            credentialStore &&
-            !app.empty() &&
-            (diagnosis["artifactUploadsAvailable"].get<bool>() ||
-             diagnosis["developmentInlineImages"].get<bool>());
-        std::cout << diagnosis.dump(
-            options.jsonOutput ? 2 : -1) << "\n";
-        return diagnosis["ready"].get<bool>() ? 0 : 1;
     }
 
     if (args[0] == "run") {

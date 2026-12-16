@@ -6,8 +6,7 @@
       "name": "curl",
       "default-features": true,
       "features": [
-        "ssl",
-        "websockets"
+        "ssl"
       ]
     },
     "nlohmann-json",

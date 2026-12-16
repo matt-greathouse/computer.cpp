@@ -61,20 +61,6 @@ bool IsSupportedBrowserId(const std::string& browser);
 bool IsValidBrowserProfileName(const std::string& profile);
 bool IsValidBrowserProxyServer(const std::string& proxyServer);
 
-struct GobiiConfig {
-    std::string baseUrl = "https://gobii.ai";
-    std::string machineId;
-    std::string deviceId;
-    std::string deviceName;
-    std::string assignedAgentId;
-    std::string assignedAgentName;
-    std::string requiredVersion;
-    std::string updateRequiredInstalledVersion;
-    bool autoConnect = true;
-    bool startAtLogin = false;
-    bool paused = false;
-};
-
 struct AppConfig {
     int version = 1;
     std::string defaultProfile = "main";
@@ -83,7 +69,6 @@ struct AppConfig {
     BrowserConfig browser;
     ServerConfig server;
     RecordingConfig recording;
-    GobiiConfig gobii;
 };
 
 AppConfig DefaultAppConfig();
@@ -109,6 +94,6 @@ bool ImportLegacyInferenceEnv(AppConfig& config, std::string* warning = nullptr,
 std::string NormalizeLlmProviderType(const std::string& value, std::string* error = nullptr);
 std::string GenerateServerAuthToken();
 bool EnsureServerAuthToken(AppConfig& config);
-bool EnsureGobiiDesktopApp(AppConfig& config, std::string* error = nullptr);
+bool EnsureBundledDesktopApp(AppConfig& config, std::string* error = nullptr);
 
 } // namespace ComputerCpp

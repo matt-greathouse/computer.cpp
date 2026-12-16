@@ -30,7 +30,7 @@
 #endif
 
 #ifndef COMPUTER_CPP_GITHUB_REPOSITORY
-#define COMPUTER_CPP_GITHUB_REPOSITORY "gobii-ai/computer.cpp"
+#define COMPUTER_CPP_GITHUB_REPOSITORY "matt-greathouse/computer.cpp"
 #endif
 
 using json = nlohmann::json;
